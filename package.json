@@ -17,7 +17,7 @@
     "build": "yarn build:client && yarn build:server",
     "lint:server": "yarn workspace server lint",
     "format:server": "yarn workspace server format",
-    "start": "yarn workspace server start"
+    "start": "yarn workspace server start && yarn workspace client start"
   },
   "keywords": ["learning", "education"],
   "devDependencies": {

@@ -1,0 +1,193 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TopicKind {
+  SUBJECT
+  CONCEPT
+}
+
+enum SourceType {
+  MARKDOWN
+  TEXT
+  PDF
+  SLIDES
+  CODE
+}
+
+enum QuestionType {
+  MULTIPLE_CHOICE
+  SHORT_ANSWER
+  CODING
+  TRUE_FALSE
+  EXAM
+}
+
+enum RoadmapStepStatus {
+  SUGGESTED
+  ACTIVE
+  COMPLETED
+  SKIPPED
+}
+
+model User {
+  id        String   @id @default(uuid())
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  email     String   @unique
+  password  String 
+}
+
+model Topic {
+  id          String    @id @default(uuid())
+  title       String
+  description String?
+  aliases     String[]  // "JS" ↔ "JavaScript" dedup during extraction
+  kind        TopicKind @default(CONCEPT)
+  mastery     Float     @default(0) // 0..1, denormalized for fast reads
+
+  parentId String?
+  parent   Topic?  @relation("TopicTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Topic[] @relation("TopicTree")
+
+  // Dependency graph lives on the join model, not as a direct Topic<->Topic
+  // relation — Prerequisite needs its own identity (id) and a uniqueness
+  // constraint on the pair, which an implicit m2m can't express.
+  // "requires"    = rows where THIS topic is the dependent (topicId)
+  // "requiredFor" = rows where THIS topic is the prerequisite (prerequisiteId)
+  requires    Prerequisite[] @relation("TopicRequires")
+  requiredFor Prerequisite[] @relation("TopicRequiredFor")
+
+  sources      Source[]
+  flashcards   Flashcard[]
+  questions    Question[]
+  masteryLog   MasteryLog[]
+  roadmapSteps RoadmapStep[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([parentId])
+}
+
+model Prerequisite {
+  id             String @id @default(uuid())
+  topicId        String // depends on…
+  topic          Topic  @relation("TopicRequires", fields: [topicId], references: [id], onDelete: Cascade)
+  prerequisiteId String // …this
+  prerequisite   Topic  @relation("TopicRequiredFor", fields: [prerequisiteId], references: [id], onDelete: Cascade)
+
+  @@unique([topicId, prerequisiteId])
+  @@index([prerequisiteId])
+}
+
+model Source {
+  id         String      @id @default(uuid())
+  title      String
+  type       SourceType  @default(MARKDOWN)
+  content    String      // extracted text (markdown/text only in MVP)
+  topics     Topic[]
+  flashcards Flashcard[]
+  questions  Question[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Flashcard {
+  id    String @id @default(uuid())
+  front String
+  back  String
+
+  topicId  String?
+  topic    Topic?  @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  sourceId String?
+  source   Source? @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  srsInterval    Int      @default(0)     // days
+  srsEase        Float    @default(2.5)
+  srsRepetitions Int      @default(0)
+  srsDueAt       DateTime @default(now())
+
+  attempts Attempt[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([srsDueAt, topicId]) // fast "what's due today" query
+}
+
+model Question {
+  id            String       @id @default(uuid())
+  type          QuestionType @default(MULTIPLE_CHOICE)
+  prompt        String
+  options       Json?        // MCQ options array
+  correctAnswer Json         // option index | expected keywords | solution code
+  explanation   String?
+  difficulty    Int?
+
+  topicId  String?
+  topic    Topic?  @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  sourceId String?
+  source   Source? @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  attempts Attempt[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([topicId])
+}
+
+model Attempt {
+  id          String     @id @default(uuid())
+  flashcardId String?    // set for flashcard reviews
+  flashcard   Flashcard? @relation(fields: [flashcardId], references: [id], onDelete: Cascade)
+  questionId  String?    // set for quiz/exam answers
+  question    Question?  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  correct    Boolean
+  confidence Int?     // self-reported 1..5
+  quality    Int?     // SM-2 grade 0..5 (flashcard reviews)
+  answeredAt DateTime @default(now())
+
+  @@index([flashcardId])
+  @@index([questionId])
+  @@index([answeredAt]) // weekly progress queries
+}
+
+model MasteryLog {
+  id         String   @id @default(uuid())
+  topicId    String
+  topic      Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  score      Float    // 0..1 snapshot
+  recordedAt DateTime @default(now())
+
+  @@index([topicId, recordedAt])
+}
+
+model Roadmap {
+  id        String        @id @default(uuid())
+  title     String
+  createdAt DateTime      @default(now())
+  steps     RoadmapStep[]
+}
+
+model RoadmapStep {
+  id        String            @id @default(uuid())
+  roadmapId String
+  roadmap   Roadmap           @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
+  topicId   String
+  topic     Topic             @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  position  Int
+  status    RoadmapStepStatus @default(SUGGESTED)
+
+  @@unique([roadmapId, topicId])
+  @@index([topicId])
+}
