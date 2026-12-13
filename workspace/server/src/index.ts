@@ -1,6 +1,7 @@
 import express from 'express';
 import topicsRouter from './routes/topics.js';
 import { prisma } from './prisma.js';
+import { authRouter } from './routes/auth.js';
 
 const app = express();
 
@@ -11,6 +12,7 @@ app.get('/', (req, res) => {
 });
 
 app.use('/api/topics', topicsRouter);
+app.use('/api/auth', authRouter);
 
 async function start() {
     try {
